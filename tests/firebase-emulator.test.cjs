@@ -105,3 +105,49 @@ test('rules: nobody can read or forge another person\'s history, and records mus
   assert.equal(update.status, 403);
   assert.equal((await owner.history.list()).length, 1);
 });
+
+test('nicknames are unique across accounts and protected by the rules', { skip }, async () => {
+  const tag = Math.random().toString(36).slice(2, 7);
+  const nick = 'Kino ' + tag, password = 'kino-2026!';
+  const nickUrl = (name) => endpoints.firestore + '/projects/' + projectId + '/databases/(default)/documents/nicknames/' + encodeURIComponent(name.toLowerCase());
+  const reserve = (user, name, uid = user.localId) => fetch(endpoints.firestore + '/projects/' + projectId + '/databases/(default)/documents:commit', { method: 'POST', headers: { Authorization: 'Bearer ' + user.idToken, 'Content-Type': 'application/json' }, body: JSON.stringify({ writes: [{ update: { name: 'projects/' + projectId + '/databases/(default)/documents/nicknames/' + name.toLowerCase(), fields: { uid: { stringValue: uid }, nickname: { stringValue: name } } }, currentDocument: { exists: false } }] }) });
+
+  const anna = make(), annaEmail = unique('anna-nick');
+  await anna.register(annaEmail, password, password, nick);
+  await confirmEmail(annaEmail);
+  assert.equal((await anna.confirmVerification()).nickname, nick);
+  assert.equal((await fetch(nickUrl(nick))).status, 200);
+
+  const guest = make();
+  assert.equal(await guest.isNameTaken(nick.toUpperCase()), true);
+  assert.equal(await guest.isNameTaken('Someone free ' + tag), false);
+  assert.equal(await anna.isNameTaken(nick), false);
+
+  const boris = make(), borisEmail = unique('boris-nick');
+  await assert.rejects(boris.register(borisEmail, password, password, nick.toLowerCase()), { code: 'NICKNAME_TAKEN' });
+  await boris.register(borisEmail, password, password);
+  await confirmEmail(borisEmail);
+  await boris.confirmVerification();
+  await assert.rejects(boris.setNickname(nick), { code: 'NICKNAME_TAKEN' });
+
+  const unverifiedEmail = unique('carl-nick');
+  await make().register(unverifiedEmail, password, password);
+  const carl = await rawSignIn(unverifiedEmail, password);
+  assert.equal((await reserve(carl, 'Carl ' + tag)).status, 403);
+
+  const borisRaw = await rawSignIn(borisEmail, password);
+  assert.equal((await reserve(borisRaw, 'Fake ' + tag, 'someone-else')).status, 403);
+  const stolen = await fetch(nickUrl(nick), { method: 'DELETE', headers: { Authorization: 'Bearer ' + borisRaw.idToken } });
+  assert.equal(stolen.status, 403);
+  assert.equal((await fetch(nickUrl(nick))).status, 200);
+  const listing = await fetch(endpoints.firestore + '/projects/' + projectId + '/databases/(default)/documents/nicknames', { headers: { Authorization: 'Bearer ' + borisRaw.idToken } });
+  assert.equal(listing.status, 403);
+
+  assert.equal(await anna.setNickname('Anna ' + tag), 'Anna ' + tag);
+  assert.equal((await fetch(nickUrl(nick))).status, 404);
+  assert.equal(await boris.setNickname(nick), nick);
+  assert.equal(await anna.isNameTaken(nick), true);
+
+  await boris.deleteAccount(password);
+  assert.equal((await fetch(nickUrl(nick))).status, 404);
+});

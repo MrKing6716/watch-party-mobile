@@ -24,29 +24,47 @@ export default function LobbyScreen({ onEnter }) {
   const [roomCode, setRoomCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [lockedNick, setLockedNick] = useState('');
   const nameTouched = useRef(false);
+  const mounted = useRef(true);
 
   useEffect(() => {
-    let alive = true;
-    const applyNickname = (found) => { if (alive && found?.nickname && !nameTouched.current) { setName(found.nickname); return true; } return false; };
+    mounted.current = true;
+    const applyNickname = (found) => {
+      if (!mounted.current) return false;
+      setLockedNick(found?.nickname || '');
+      if (found?.nickname) setName(found.nickname);
+      return !!found?.nickname;
+    };
     (async () => {
       const found = await account.current().catch(() => null);
       if (!applyNickname(found)) {
         const savedName = await AsyncStorage.getItem(NAME_KEY);
-        if (alive && savedName && !nameTouched.current) setName(savedName);
+        if (mounted.current && savedName && !nameTouched.current) setName(savedName);
       }
-      if (found) applyNickname(await account.refreshProfile().catch(() => null));
+      if (found) applyNickname(await account.refreshProfile().catch(() => account.current().catch(() => null)));
     })();
-    return () => { alive = false; };
+    return () => { mounted.current = false; };
   }, []);
 
   async function persist() {
-    await AsyncStorage.setItem(NAME_KEY, name.trim());
+    if (!lockedNick) await AsyncStorage.setItem(NAME_KEY, name.trim());
+  }
+
+  async function nameIsFree() {
+    if (lockedNick || !name.trim()) return true;
+    setBusy(true);
+    let taken = false;
+    try { taken = await account.isNameTaken(name); } catch { taken = false; }
+    if (!mounted.current) return false;
+    if (taken) { setBusy(false); setError(t('lobby.nameTaken')); return false; }
+    return true;
   }
 
   async function handleCreate() {
     setError('');
-    const finalName = name.trim() || t('role.host');
+    if (!await nameIsFree()) return;
+    const finalName = lockedNick || name.trim() || t('role.host');
     setBusy(true);
     await persist();
     const relay = new RelayClient();
@@ -82,7 +100,8 @@ export default function LobbyScreen({ onEnter }) {
     let code;
     try { code = parseRoomCode(roomCode); }
     catch (problem) { setError(errorText(problem, 'app.checkCode')); return; }
-    const finalName = name.trim() || t('role.guest');
+    if (!await nameIsFree()) return;
+    const finalName = lockedNick || name.trim() || t('role.guest');
     setBusy(true);
     await persist();
     const relay = new RelayClient();
@@ -125,13 +144,16 @@ export default function LobbyScreen({ onEnter }) {
 
         <Text style={styles.label}>{t('lobby.name')}</Text>
         <TextInput
-          style={styles.input}
+          style={[styles.input, !!lockedNick && styles.inputLocked]}
           placeholder={t('app.namePlaceholder')}
           placeholderTextColor="#6b7280"
           value={name}
           onChangeText={(text) => { nameTouched.current = true; setName(text); }}
           maxLength={24}
+          editable={!busy && !lockedNick}
+          accessibilityHint={lockedNick ? t('lobby.nameLocked') : undefined}
         />
+        {!!lockedNick && <Text style={styles.nameHint}>{t('lobby.nameLocked')}</Text>}
 
         <View style={styles.block}>
           <Text style={styles.blockTitle}>{t('app.createTitle')}</Text>
@@ -195,6 +217,8 @@ const styles = StyleSheet.create({
   block: { backgroundColor: '#171a21', borderWidth: 1, borderColor: '#262b36', borderRadius: 16, padding: 18, marginTop: 8 },
   blockTitle: { fontSize: 16, fontWeight: '600', color: '#e8eaed', marginBottom: 6 },
   hint: { fontSize: 12.5, color: '#9aa2b1', marginBottom: 12, lineHeight: 17 },
+  inputLocked: { opacity: 0.75 },
+  nameHint: { fontSize: 12, color: '#8fb0ff', marginTop: 6, lineHeight: 17 },
   divider: { textAlign: 'center', color: '#616a7a', fontSize: 12, marginVertical: 18 },
   btn: { borderRadius: 8, paddingVertical: 12, alignItems: 'center' },
   btnPrimary: { backgroundColor: '#5b8cff' },
