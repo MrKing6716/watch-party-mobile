@@ -1,0 +1,107 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { createFirebaseAccount } = require('../src/account/firebaseAccount.js');
+
+const authHost = process.env.FIREBASE_AUTH_EMULATOR_HOST, firestoreHost = process.env.FIRESTORE_EMULATOR_HOST;
+const skip = !authHost || !firestoreHost ? 'Firebase emulators are not running' : false;
+const projectId = process.env.GCLOUD_PROJECT || 'demo-watch-party', apiKey = 'emulator-key';
+const endpoints = {
+  auth: 'http://' + authHost + '/identitytoolkit.googleapis.com/v1',
+  token: 'http://' + authHost + '/securetoken.googleapis.com/v1',
+  firestore: 'http://' + firestoreHost + '/v1',
+};
+function memoryStore() { let value = null; return { get: async () => value, set: async v => { value = v; }, clear: async () => { value = null; } }; }
+const make = (store = memoryStore()) => createFirebaseAccount({ apiKey, projectId, endpoints, store, fetch });
+const unique = name => name + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7) + '@example.org';
+
+async function oobCodes(email, type) {
+  const response = await fetch('http://' + authHost + '/emulator/v1/projects/' + projectId + '/oobCodes');
+  return (await response.json()).oobCodes.filter(code => code.email === email && code.requestType === type);
+}
+async function confirmEmail(email) {
+  const [code] = await oobCodes(email, 'VERIFY_EMAIL');
+  assert.ok(code, 'verification letter was sent');
+  const response = await fetch(endpoints.auth + '/accounts:update?key=' + apiKey, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ oobCode: code.oobCode }) });
+  assert.equal(response.status, 200);
+}
+async function rawSignIn(email, password) {
+  const response = await fetch(endpoints.auth + '/accounts:signInWithPassword?key=' + apiKey, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, returnSecureToken: true }) });
+  return response.json();
+}
+function historyUrl(uid, query = '') { return endpoints.firestore + '/projects/' + projectId + '/databases/(default)/documents/users/' + uid + '/history' + query; }
+const fields = (overrides = {}) => ({ fields: { title: { stringValue: 'Фильм' }, url: { stringValue: 'https://example.org/a.mp4' }, kind: { stringValue: 'direct' }, room: { stringValue: 'ROOM01' }, watched_at: { integerValue: '1000' }, ...overrides } });
+const entry = (id, t, title = 'Пираты Карибского моря') => ({ id, title, url: 'https://example.org/' + id + '.mp4', kind: 'direct', room: 'ROOM01', watched_at: t });
+
+test('full email registration: letter, confirmation, login, history across devices, reset, deletion', { skip }, async () => {
+  const email = unique('anna'), password = 'kino-2026!';
+  const phone = make();
+  assert.deepEqual(await phone.register(email, password, password, 'Анна Kino'), { status: 'verify-email', email });
+  assert.equal((await oobCodes(email, 'VERIFY_EMAIL')).length, 1);
+
+  await assert.rejects(phone.confirmVerification(), { code: 'EMAIL_NOT_VERIFIED' });
+  assert.equal(await phone.current(), null);
+  const unverified = await rawSignIn(email, password);
+  const denied = await fetch(historyUrl(unverified.localId, '?documentId=x1'), { method: 'POST', headers: { Authorization: 'Bearer ' + unverified.idToken, 'Content-Type': 'application/json' }, body: JSON.stringify(fields()) });
+  assert.equal(denied.status, 403);
+
+  await phone.resendVerification();
+  await confirmEmail(email);
+  const account = await phone.confirmVerification();
+  assert.equal(account.email, email);
+  assert.equal(account.nickname, 'Анна Kino');
+
+  await phone.history.add(entry('w1', 1_763_700_000_000));
+  await phone.history.add(entry('w2', 1_763_800_000_000, 'Интерстеллар'));
+  await phone.history.add(entry('w1', 1_763_700_000_000));
+  assert.deepEqual((await phone.history.list()).map(e => [e.id, e.title]), [['w2', 'Интерстеллар'], ['w1', 'Пираты Карибского моря']]);
+
+  const computer = make();
+  const onComputer = await computer.login(email, password);
+  assert.equal(onComputer.status, 'signed-in');
+  assert.equal(onComputer.account.nickname, 'Анна Kino');
+  assert.equal(await computer.setNickname('Anna 2'), 'Anna 2');
+  assert.equal((await phone.refreshProfile()).nickname, 'Anna 2');
+  assert.equal((await phone.current()).nickname, 'Anna 2');
+  assert.deepEqual((await computer.history.list()).map(e => e.id), ['w2', 'w1']);
+
+  const store = memoryStore(); const before = make(store); await before.login(email, password);
+  assert.deepEqual((await make(store).history.list()).map(e => e.id), ['w2', 'w1']);
+
+  await assert.rejects(make().login(email, 'wrong-password'), error => /Неверная почта или пароль/.test(error.message));
+  await phone.resetPassword(email);
+  assert.equal((await oobCodes(email, 'PASSWORD_RESET')).length, 1);
+
+  await computer.history.clear();
+  assert.deepEqual(await phone.history.list(), []);
+  await phone.history.add(entry('w3', 1_763_900_000_000));
+
+  await assert.rejects(phone.deleteAccount('wrong-password'));
+  await phone.deleteAccount(password);
+  assert.equal(await phone.current(), null);
+  await assert.rejects(make().login(email, password), error => /Неверная почта или пароль/.test(error.message));
+});
+
+test('rules: nobody can read or forge another person\'s history, and records must be well-formed', { skip }, async () => {
+  const password = 'kino-2026!';
+  const owner = make(), ownerEmail = unique('owner');
+  await owner.register(ownerEmail, password, password); await confirmEmail(ownerEmail); const ownerAccount = await owner.confirmVerification();
+  await owner.history.add(entry('private', 5000));
+
+  const otherEmail = unique('other'), other = make();
+  await other.register(otherEmail, password, password); await confirmEmail(otherEmail); await other.confirmVerification();
+  const stranger = await rawSignIn(otherEmail, password);
+  const auth = { Authorization: 'Bearer ' + stranger.idToken, 'Content-Type': 'application/json' };
+  assert.equal((await fetch(historyUrl(ownerAccount.uid), { headers: auth })).status, 403);
+  assert.equal((await fetch(historyUrl(ownerAccount.uid, '?documentId=forged'), { method: 'POST', headers: auth, body: JSON.stringify(fields()) })).status, 403);
+  assert.equal((await fetch(historyUrl(ownerAccount.uid) + '/private', { method: 'DELETE', headers: auth })).status, 403);
+  assert.deepEqual(await other.history.list(), []);
+
+  const own = (query, body) => fetch(historyUrl(stranger.localId, query), { method: 'POST', headers: auth, body: JSON.stringify(body) });
+  assert.equal((await own('?documentId=ok', fields())).status, 200);
+  assert.equal((await own('?documentId=bad1', fields({ url: { stringValue: 'javascript:alert(1)' } }))).status, 403);
+  assert.equal((await own('?documentId=bad2', fields({ extra: { stringValue: 'x' } }))).status, 403);
+  assert.equal((await own('?documentId=bad3', fields({ watched_at: { stringValue: 'yesterday' } }))).status, 403);
+  const update = await fetch(historyUrl(stranger.localId) + '/ok', { method: 'PATCH', headers: auth, body: JSON.stringify(fields({ title: { stringValue: 'changed' } })) });
+  assert.equal(update.status, 403);
+  assert.equal((await owner.history.list()).length, 1);
+});

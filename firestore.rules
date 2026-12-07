@@ -1,0 +1,24 @@
+rules_version = '2';
+// Watch history: every account can see and change only its own records,
+// and only after its email address has been confirmed.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid}/history/{entryId} {
+      function isOwner() {
+        return request.auth != null && request.auth.uid == uid && request.auth.token.email_verified == true;
+      }
+      function validEntry(data) {
+        return data.keys().hasOnly(['title', 'url', 'kind', 'room', 'watched_at'])
+          && data.keys().hasAll(['title', 'url', 'kind', 'room', 'watched_at'])
+          && data.title is string && data.title.size() <= 200
+          && data.url is string && data.url.size() <= 4000 && data.url.matches('https?://.+')
+          && data.kind is string && data.kind.size() <= 20
+          && data.room is string && data.room.size() <= 40
+          && data.watched_at is int && data.watched_at > 0;
+      }
+      allow read, delete: if isOwner();
+      allow create: if isOwner() && entryId.size() <= 100 && validEntry(request.resource.data);
+      allow update: if false;
+    }
+  }
+}

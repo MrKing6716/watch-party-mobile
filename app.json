@@ -1,0 +1,37 @@
+{
+  "expo": {
+    "name": "Смотрим вместе",
+    "slug": "watch-party-mobile",
+    "version": "1.0.8",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "ru.watchparty.mobile",
+      "versionCode": 9,
+      "adaptiveIcon": {
+        "backgroundColor": "#0F1115",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-video",
+      "expo-secure-store"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "827e2a7f-78d7-4a89-a2db-c3b6c377c576"
+      }
+    },
+    "owner": "dgonat"
+  }
+}
