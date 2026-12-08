@@ -1,12 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { webUrl, playerId, clampBounds, mediaState } = require('../desktop/policy.cjs');
-test('only the fixed cinema Google login URL can open an external browser', () => {
-  const { accountLoginUrl } = require('../desktop/policy.cjs'); const url = 'https://smotrim-vmeste-cinema.aglowwood10.chatgpt.site/account/google?code=ABCDEF123456';
-  assert.equal(accountLoginUrl(url), url);
-  for (const bad of [url + '&next=https://evil.test', url.replace('.site/', '.site.evil.test/'), url.replace('https:', 'file:'), 'ms-settings:privacy', url.replace('/account/google', '/admin'), url + '#x']) assert.equal(accountLoginUrl(bad), null);
-});
-
 test('desktop accepts arbitrary web providers without a domain allowlist', () => {
   for (const url of ['https://lv.kinogo.ec/film.html', 'https://www.youtube.com/watch?v=aqz-KE-bpKQ', 'http://localhost:8097/movie']) {
     assert.equal(webUrl(url), url);

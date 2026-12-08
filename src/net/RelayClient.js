@@ -1,5 +1,8 @@
 import { DEFAULT_RELAY_URL } from './config';
-import { getClientToken } from './ClientIdentity';
+import { account } from '../account/AccountApi';
+
+export const relayError = (message) => Object.assign(new Error(message.message || 'connect-failed'), { code: message.code ? 'relay.' + message.code : message.type === 'moderation' ? 'mod.' + message.action : undefined });
+
 export class RelayClient {
   ws = null;
   messageListeners = new Set();
@@ -7,11 +10,12 @@ export class RelayClient {
   stopped = false;
   renewal = null;
   refreshing = false;
+
   async connect(options = {}) {
     this.stopped = false;
-    const provider = options.tokenProvider || getClientToken;
+    const provider = options.tokenProvider || (() => account.getIdToken());
     for (let attempt = 0; attempt < 6; attempt++) {
-      if (this.stopped) throw Object.assign(new Error('Подключение отменено.'), { code: 'net.cancelled' });
+      if (this.stopped) throw new Error('connect-failed');
       try { await this.open(provider); return; }
       catch (problem) {
         if (this.stopped || (problem instanceof Error && problem.message !== 'connect-failed') || attempt === 5) throw problem;
@@ -19,47 +23,52 @@ export class RelayClient {
       }
     }
   }
+
   open(provider) {
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(DEFAULT_RELAY_URL); this.ws = ws;
-      let settled = false, modern = false;
-      let legacyTimer;
+      const ws = new WebSocket(DEFAULT_RELAY_URL);
+      this.ws = ws;
+      let settled = false;
       let timer = setTimeout(() => fail(new Error('connect-failed')), 8000);
-      const fail = (problem) => { if (settled) return; settled = true; clearTimeout(timer); clearTimeout(legacyTimer); ws.close(); reject(problem); };
-      const ready = () => {
-        if (settled || this.stopped) return; settled = true; clearTimeout(timer); clearTimeout(legacyTimer);
-        if (modern) this.renewal = setInterval(() => { void authorize(); }, 25000);
-        resolve();
-      };
+      const fail = (problem) => { if (settled) return; settled = true; clearTimeout(timer); ws.close(); reject(problem); };
       const authorize = async () => {
         if (this.refreshing || this.stopped || ws.readyState !== WebSocket.OPEN) return;
         this.refreshing = true;
-        try { const token = await provider(); if (!this.stopped && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'authorize', token })); }
-        catch (problem) {
-          const error = new Error(problem instanceof Error ? problem.message : 'Подключение не подтверждено.');
-          if (!settled) fail(error); else { this.messageListeners.forEach(listener => listener({ type: 'error', message: error.message })); ws.close(); }
+        try {
+          const token = await provider();
+          if (!this.stopped && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'authorize', token }));
+        } catch (problem) {
+          if (!settled) fail(problem);
+          else { this.messageListeners.forEach(listener => listener({ type: 'error', code: 'auth-invalid', message: problem?.message || '' })); ws.close(); }
         } finally { this.refreshing = false; }
       };
       ws.onopen = () => {
-        clearTimeout(timer); timer = setTimeout(() => fail(Object.assign(new Error('Сервер не подтвердил подключение.'), { code: 'net.serverNotConfirmed' })), 25000);
-        legacyTimer = setTimeout(ready, 1500);
+        clearTimeout(timer);
+        timer = setTimeout(() => fail(Object.assign(new Error('timeout'), { code: 'lobby.errTimeout' })), 25000);
       };
       ws.onmessage = event => {
         let message;
         try { message = JSON.parse(event.data); } catch { return; }
-        if (message.type === 'hello') { modern = true; clearTimeout(legacyTimer); void authorize(); return; }
-        if (message.type === 'authorized') { ready(); return; }
-        if (!settled && message.type === 'error') { fail(new Error(message.message)); return; }
+        if (message.type === 'hello') { void authorize(); return; }
+        if (message.type === 'authorized') {
+          this.isAdmin = message.isAdmin === true;
+          if (!settled) { settled = true; clearTimeout(timer); this.renewal = setInterval(() => { void authorize(); }, 25000); resolve(); }
+          return;
+        }
+        if (!settled && (message.type === 'error' || message.type === 'moderation')) { fail(relayError(message)); return; }
         this.messageListeners.forEach(listener => listener(message));
       };
       ws.onerror = () => fail(new Error('connect-failed'));
       ws.onclose = () => {
-        clearTimeout(timer); clearTimeout(legacyTimer); if (this.renewal) clearInterval(this.renewal); this.renewal = null;
+        clearTimeout(timer);
+        if (this.renewal) clearInterval(this.renewal);
+        this.renewal = null;
         if (!settled) { settled = true; reject(new Error('connect-failed')); }
         else this.closeListeners.forEach(listener => listener());
       };
     });
   }
+
   onMessage(listener) { this.messageListeners.add(listener); return () => this.messageListeners.delete(listener); }
   onClose(listener) { this.closeListeners.add(listener); return () => this.closeListeners.delete(listener); }
   send(message) { if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(message)); }

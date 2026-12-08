@@ -10,127 +10,76 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { account } from '../account/AccountApi';
-import { RelayClient } from '../net/RelayClient';
+import { RelayClient, relayError } from '../net/RelayClient';
 import { parseRoomCode } from '../utils/roomLinks';
 import { errorText, t, useLang } from '../i18n';
 
-const NAME_KEY = 'wp:name';
-
-export default function LobbyScreen({ onEnter }) {
+export default function LobbyScreen({ nickname, onEnter }) {
   useLang();
-  const [name, setName] = useState('');
   const [roomCode, setRoomCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [lockedNick, setLockedNick] = useState('');
-  const nameTouched = useRef(false);
   const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
-  useEffect(() => {
-    mounted.current = true;
-    const applyNickname = (found) => {
-      if (!mounted.current) return false;
-      setLockedNick(found?.nickname || '');
-      if (found?.nickname) setName(found.nickname);
-      return !!found?.nickname;
-    };
-    (async () => {
-      const found = await account.current().catch(() => null);
-      if (!applyNickname(found)) {
-        const savedName = await AsyncStorage.getItem(NAME_KEY);
-        if (mounted.current && savedName && !nameTouched.current) setName(savedName);
-      }
-      if (found) applyNickname(await account.refreshProfile().catch(() => account.current().catch(() => null)));
-    })();
-    return () => { mounted.current = false; };
-  }, []);
-
-  async function persist() {
-    if (!lockedNick) await AsyncStorage.setItem(NAME_KEY, name.trim());
+  async function connect() {
+    const relay = new RelayClient();
+    try { await relay.connect(); return relay; }
+    catch (problem) {
+      if (mounted.current) { setBusy(false); setError(errorText(problem, 'app.errConnect')); }
+      return null;
+    }
   }
 
-  async function nameIsFree() {
-    if (lockedNick || !name.trim()) return true;
-    setBusy(true);
-    let taken = false;
-    try { taken = await account.isNameTaken(name); } catch { taken = false; }
-    if (!mounted.current) return false;
-    if (taken) { setBusy(false); setError(t('lobby.nameTaken')); return false; }
-    return true;
+  function waitFor(relay, type, toSession) {
+    const unsubscribe = relay.onMessage((msg) => {
+      if (msg.type === type) {
+        unsubscribe();
+        setBusy(false);
+        onEnter(relay, toSession(msg));
+      } else if (msg.type === 'error' || msg.type === 'moderation') {
+        unsubscribe();
+        relay.close();
+        if (!mounted.current) return;
+        setBusy(false);
+        setError(errorText(relayError(msg), 'app.errConnect'));
+      }
+    });
   }
 
   async function handleCreate() {
+    if (busy) return;
     setError('');
-    if (!await nameIsFree()) return;
-    const finalName = lockedNick || name.trim() || t('role.host');
     setBusy(true);
-    await persist();
-    const relay = new RelayClient();
-    try {
-      await relay.connect();
-    } catch (problem) {
-      setBusy(false);
-      setError(errorText(problem, 'app.errConnect'));
-      return;
-    }
-    const unsubscribe = relay.onMessage((msg) => {
-      if (msg.type === 'created') {
-        unsubscribe();
-        setBusy(false);
-        onEnter(relay, {
-          roomCode: msg.room,
-          isHost: true,
-          myName: finalName,
-          initialNames: msg.names,
-          initialState: { url: '', kind: null, playing: false, time: 0 },
-        });
-      } else if (msg.type === 'error') {
-        unsubscribe();
-        setBusy(false);
-        setError(msg.message);
-      }
-    });
-    relay.send({ type: 'create', name: finalName });
+    const relay = await connect();
+    if (!relay) return;
+    waitFor(relay, 'created', (msg) => ({
+      roomCode: msg.room,
+      isHost: true,
+      myName: nickname,
+      initialNames: msg.names,
+      initialState: { url: '', kind: null, playing: false, time: 0 },
+    }));
+    relay.send({ type: 'create', name: nickname });
   }
 
   async function handleJoin() {
+    if (busy) return;
     setError('');
     let code;
     try { code = parseRoomCode(roomCode); }
     catch (problem) { setError(errorText(problem, 'app.checkCode')); return; }
-    if (!await nameIsFree()) return;
-    const finalName = lockedNick || name.trim() || t('role.guest');
     setBusy(true);
-    await persist();
-    const relay = new RelayClient();
-    try {
-      await relay.connect();
-    } catch (problem) {
-      setBusy(false);
-      setError(errorText(problem, 'app.errConnect'));
-      return;
-    }
-    const unsubscribe = relay.onMessage((msg) => {
-      if (msg.type === 'joined') {
-        unsubscribe();
-        setBusy(false);
-        onEnter(relay, {
-          roomCode: msg.room,
-          isHost: false,
-          myName: finalName,
-          initialNames: msg.names,
-          initialState: msg.state,
-        });
-      } else if (msg.type === 'error') {
-        unsubscribe();
-        setBusy(false);
-        relay.close();
-        setError(msg.message);
-      }
-    });
-    relay.send({ type: 'join', room: code, name: finalName });
+    const relay = await connect();
+    if (!relay) return;
+    waitFor(relay, 'joined', (msg) => ({
+      roomCode: msg.room,
+      isHost: false,
+      myName: nickname,
+      initialNames: msg.names,
+      initialState: msg.state,
+    }));
+    relay.send({ type: 'join', room: code, name: nickname });
   }
 
   return (
@@ -144,16 +93,12 @@ export default function LobbyScreen({ onEnter }) {
 
         <Text style={styles.label}>{t('lobby.name')}</Text>
         <TextInput
-          style={[styles.input, !!lockedNick && styles.inputLocked]}
-          placeholder={t('app.namePlaceholder')}
-          placeholderTextColor="#6b7280"
-          value={name}
-          onChangeText={(text) => { nameTouched.current = true; setName(text); }}
-          maxLength={24}
-          editable={!busy && !lockedNick}
-          accessibilityHint={lockedNick ? t('lobby.nameLocked') : undefined}
+          style={[styles.input, styles.inputLocked]}
+          value={nickname}
+          editable={false}
+          accessibilityHint={t('lobby.nameLocked')}
         />
-        {!!lockedNick && <Text style={styles.nameHint}>{t('lobby.nameLocked')}</Text>}
+        <Text style={styles.nameHint}>{t('lobby.nameLocked')}</Text>
 
         <View style={styles.block}>
           <Text style={styles.blockTitle}>{t('app.createTitle')}</Text>

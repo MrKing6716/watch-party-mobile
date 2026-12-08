@@ -26,7 +26,4 @@ function mediaState(value) {
   return { time: value.time, playing: value.playing };
 }
 
-function accountLoginUrl(value) {
-  try { const url = new URL(value); return url.origin === 'https://smotrim-vmeste-cinema.aglowwood10.chatgpt.site' && url.pathname === '/account/google' && !url.username && !url.password && !url.hash && /^\?code=[A-F0-9]{12}$/.test(url.search) ? url.href : null; } catch { return null; }
-}
-module.exports = { webUrl, playerId, clampBounds, mediaState, accountLoginUrl };
+module.exports = { webUrl, playerId, clampBounds, mediaState };

@@ -238,7 +238,8 @@ export function createFirebaseAccount(options) {
     async register(rawEmail, password, repeat, rawNickname) {
       const email = normalizeEmail(rawEmail);
       validateNewPassword(password, repeat);
-      const nickname = normalizeNickname(rawNickname, true);
+      if (!String(rawNickname || '').trim()) throw new AccountError('NICKNAME_REQUIRED', 'Придумайте ник.');
+      const nickname = normalizeNickname(rawNickname);
       if (nickname && await nicknameOwner(nicknameKey(nickname))) throw new AccountError('NICKNAME_TAKEN', 'Этот ник уже занят. Выберите другой.');
       const data = await auth('signUp', nickname ? { email, password, displayName: nickname, returnSecureToken: true } : { email, password, returnSecureToken: true });
       pending = { uid: String(data.localId), email: String(data.email || email), nickname, idToken: String(data.idToken), refreshToken: String(data.refreshToken) };
@@ -258,6 +259,23 @@ export function createFirebaseAccount(options) {
       }
       await saveSession({ ...account, refreshToken: String(data.refreshToken) }, String(data.idToken), Number(data.expiresIn) || 3600);
       return { status: 'signed-in', account };
+    },
+
+    async signInWithGoogle(googleIdToken) {
+      if (typeof googleIdToken !== 'string' || !googleIdToken || googleIdToken.length > 8192) throw new AccountError('GOOGLE_FAILED', 'Не удалось войти через Google.');
+      const data = await auth('signInWithIdp', { postBody: 'id_token=' + encodeURIComponent(googleIdToken) + '&providerId=google.com', requestUri: 'http://localhost', returnSecureToken: true, returnIdpCredential: true });
+      if (data.needConfirmation) throw new AccountError('GOOGLE_EMAIL_EXISTS', 'Эта почта уже зарегистрирована с паролем. Войдите по почте.');
+      if (!data.localId || !data.idToken || !data.refreshToken) throw new AccountError('GOOGLE_FAILED', 'Не удалось войти через Google.');
+      const user = { uid: String(data.localId), idToken: String(data.idToken) };
+      if (data.isNewUser && data.displayName) await auth('update', { idToken: user.idToken, deleteAttribute: ['DISPLAY_NAME'], returnSecureToken: false });
+      const nickname = data.isNewUser ? '' : await ownNickname(user, (await lookupProfile(user.idToken)).nickname);
+      const account = { uid: user.uid, email: String(data.email || ''), nickname };
+      await saveSession({ ...account, refreshToken: String(data.refreshToken) }, user.idToken, Number(data.expiresIn) || 3600);
+      return { status: 'signed-in', account };
+    },
+
+    async getIdToken() {
+      return (await idToken()).idToken;
     },
 
     pendingEmail: () => pending?.email || null,

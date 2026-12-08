@@ -84,11 +84,11 @@ test('full email registration: letter, confirmation, login, history across devic
 test('rules: nobody can read or forge another person\'s history, and records must be well-formed', { skip }, async () => {
   const password = 'kino-2026!';
   const owner = make(), ownerEmail = unique('owner');
-  await owner.register(ownerEmail, password, password); await confirmEmail(ownerEmail); const ownerAccount = await owner.confirmVerification();
+  await owner.register(ownerEmail, password, password, 'Own ' + Math.random().toString(36).slice(2, 7)); await confirmEmail(ownerEmail); const ownerAccount = await owner.confirmVerification();
   await owner.history.add(entry('private', 5000));
 
   const otherEmail = unique('other'), other = make();
-  await other.register(otherEmail, password, password); await confirmEmail(otherEmail); await other.confirmVerification();
+  await other.register(otherEmail, password, password, 'Oth ' + Math.random().toString(36).slice(2, 7)); await confirmEmail(otherEmail); await other.confirmVerification();
   const stranger = await rawSignIn(otherEmail, password);
   const auth = { Authorization: 'Bearer ' + stranger.idToken, 'Content-Type': 'application/json' };
   assert.equal((await fetch(historyUrl(ownerAccount.uid), { headers: auth })).status, 403);
@@ -125,13 +125,13 @@ test('nicknames are unique across accounts and protected by the rules', { skip }
 
   const boris = make(), borisEmail = unique('boris-nick');
   await assert.rejects(boris.register(borisEmail, password, password, nick.toLowerCase()), { code: 'NICKNAME_TAKEN' });
-  await boris.register(borisEmail, password, password);
+  await boris.register(borisEmail, password, password, 'Bor ' + tag);
   await confirmEmail(borisEmail);
   await boris.confirmVerification();
   await assert.rejects(boris.setNickname(nick), { code: 'NICKNAME_TAKEN' });
 
   const unverifiedEmail = unique('carl-nick');
-  await make().register(unverifiedEmail, password, password);
+  await make().register(unverifiedEmail, password, password, 'Carl ' + tag);
   const carl = await rawSignIn(unverifiedEmail, password);
   assert.equal((await reserve(carl, 'Carl ' + tag)).status, 403);
 
@@ -150,4 +150,40 @@ test('nicknames are unique across accounts and protected by the rules', { skip }
 
   await boris.deleteAccount(password);
   assert.equal((await fetch(nickUrl(nick))).status, 404);
+});
+
+test('Google sign-in through the Auth emulator: new account, nickname, then the same account again', { skip }, async () => {
+  const tag = Math.random().toString(36).slice(2, 7);
+  const googleToken = JSON.stringify({ sub: 'google-' + tag, email: 'g-' + tag + '@gmail.com', email_verified: true, name: 'Real Person' });
+  const first = make();
+  const result = await first.signInWithGoogle(googleToken);
+  assert.equal(result.status, 'signed-in');
+  assert.equal(result.account.nickname, '');
+  assert.equal(await first.setNickname('Gugl ' + tag), 'Gugl ' + tag);
+  assert.ok((await first.getIdToken()).length > 20);
+  const again = make();
+  assert.equal((await again.signInWithGoogle(googleToken)).account.nickname, 'Gugl ' + tag);
+});
+
+test('rules: only the configured admin can ban, nobody can make themselves admin, bans are readable for the room server', { skip }, async () => {
+  const tag = Math.random().toString(36).slice(2, 7), password = 'kino-2026!';
+  const docs = endpoints.firestore + '/projects/' + projectId + '/databases/(default)/documents';
+  const signUp = async (name) => { const email = unique(name.toLowerCase()); const account = make(); await account.register(email, password, password, name + ' ' + tag); await confirmEmail(email); await account.confirmVerification(); return rawSignIn(email, password); };
+  const admin = await signUp('Boss'), user = await signUp('User');
+  const asUser = (who, method, path, body) => fetch(docs + path, { method, headers: { Authorization: 'Bearer ' + who.idToken, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const adminsDoc = { fields: { uids: { arrayValue: { values: [{ stringValue: admin.localId }] } } } };
+  assert.equal((await asUser(user, 'PATCH', '/config/admins', { fields: { uids: { arrayValue: { values: [{ stringValue: user.localId }] } } } })).status, 403);
+  const setup = await fetch(docs + '/config/admins', { method: 'PATCH', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' }, body: JSON.stringify(adminsDoc) });
+  assert.equal(setup.status, 200);
+  assert.equal((await fetch(docs + '/config/admins')).status, 200);
+  const ban = { fields: { name: { stringValue: 'User' }, at: { integerValue: '1' } } };
+  assert.equal((await asUser(user, 'PATCH', '/bans/' + admin.localId, ban)).status, 403);
+  assert.equal((await asUser(admin, 'PATCH', '/bans/' + user.localId, ban)).status, 200);
+  assert.equal((await fetch(docs + '/bans/' + user.localId)).status, 200);
+  assert.equal((await asUser(user, 'GET', '/bans')).status, 403);
+  assert.equal((await asUser(admin, 'GET', '/bans')).status, 200);
+  assert.equal((await asUser(admin, 'PATCH', '/bans/' + user.localId, { fields: { name: { stringValue: 'x' }, at: { integerValue: '1' }, extra: { stringValue: 'y' } } })).status, 403);
+  assert.equal((await asUser(user, 'DELETE', '/bans/' + user.localId)).status, 403);
+  assert.equal((await asUser(admin, 'DELETE', '/bans/' + user.localId)).status, 200);
+  assert.equal((await fetch(docs + '/bans/' + user.localId)).status, 404);
 });

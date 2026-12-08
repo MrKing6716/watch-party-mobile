@@ -19,6 +19,7 @@ import VideoStage from '../video/VideoStage';
 import { recordWatch } from '../account/AccountApi';
 import { createWatchRecorder } from '../history/historyModel';
 import { errorText, t, useLang } from '../i18n';
+import { relayError } from '../net/RelayClient';
 import LanguageSwitcher from '../LanguageSwitcher';
 
 let msgCounter = 0;
@@ -26,6 +27,9 @@ function nextId() {
   msgCounter += 1;
   return String(msgCounter) + '-' + Date.now();
 }
+
+const SYSTEM_KEYS = new Map([['joined', 'sys.joined'], ['left', 'sys.left'], ['admin-joined', 'sys.admin-joined'], ['admin-left', 'sys.admin-left']]);
+const MODERATION_KEYS = new Map([['kicked', 'mod.kicked'], ['banned', 'mod.banned'], ['closed', 'mod.closed']]);
 
 const KIND_LABELS = {
   direct: 'kind.direct',
@@ -37,7 +41,10 @@ export default function RoomScreen({ relay, session, onLeave }) {
   useLang();
   const { width } = useWindowDimensions();
   const wideLayout = Platform.OS === 'web' && width >= 900;
-  const { roomCode, isHost, myName } = session;
+  const { roomCode, myName } = session;
+  const isHost = session.isHost || !!session.canControl;
+  const moderated = useRef(false);
+  const [notice, setNotice] = useState('');
   const [names, setNames] = useState(session.initialNames);
   const [messages, setMessages] = useState([]);
   const [roomState, setRoomState] = useState(session.initialState);
@@ -59,6 +66,11 @@ export default function RoomScreen({ relay, session, onLeave }) {
   const videoStageRef = useRef(null);
   const listRef = useRef(null);
 
+  const showNotice = useCallback((title, text) => {
+    setNotice(text);
+    if (Platform.OS !== 'web') Alert.alert(title, text);
+  }, []);
+
   const appendMessage = useCallback((msg) => {
     setMessages((prev) => [...prev, msg]);
     setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 50);
@@ -74,7 +86,7 @@ export default function RoomScreen({ relay, session, onLeave }) {
           setNames(msg.names);
           break;
         case 'system':
-          appendMessage({ id: nextId(), text: msg.text, system: true });
+          appendMessage({ id: nextId(), text: SYSTEM_KEYS.has(msg.code) ? t(SYSTEM_KEYS.get(msg.code), { name: msg.name || '' }) : msg.text, system: true });
           break;
         case 'video-set':
           setPlayerRevision((value) => value + 1);
@@ -86,15 +98,22 @@ export default function RoomScreen({ relay, session, onLeave }) {
           break;
         case 'host-left':
           setEnded(true);
-          Alert.alert(t('room.hostLeftTitle'), t('room.hostLeftText'));
+          if (!moderated.current) {
+            if (msg.reason === 'admin') showNotice(t('role.admin'), t('mod.closed'));
+            else showNotice(t('room.hostLeftTitle'), t('room.hostLeftText'));
+          }
+          moderated.current = true;
           break;
-        case 'moderation':
+        case 'moderation': {
+          moderated.current = true;
           setEnded(true);
-          appendMessage({ id: nextId(), text: msg.message, system: true });
-          Alert.alert(t('role.admin'), msg.message);
+          const text = MODERATION_KEYS.has(msg.action) ? t(MODERATION_KEYS.get(msg.action)) : msg.message;
+          appendMessage({ id: nextId(), text, system: true });
+          showNotice(t('role.admin'), text);
           break;
+        }
         case 'error':
-          appendMessage({ id: nextId(), text: msg.message, system: true });
+          appendMessage({ id: nextId(), text: errorText(relayError(msg), 'app.errConnect'), system: true });
           break;
         default:
           break;
@@ -107,7 +126,7 @@ export default function RoomScreen({ relay, session, onLeave }) {
       unsubMsg();
       unsubClose();
     };
-  }, [relay, appendMessage]);
+  }, [relay, appendMessage, showNotice]);
 
   function handleLeave() {
     relay.close();
@@ -191,6 +210,7 @@ export default function RoomScreen({ relay, session, onLeave }) {
         <Text style={styles.participants} numberOfLines={1}>
           {t('room.participants', { count: names.length, names: names.join(', ') })}
         </Text>
+        {!!notice && <Text accessibilityRole="alert" style={styles.notice}>{notice}</Text>}
       </View>
 
       <View style={[styles.roomBody, wideLayout && styles.roomBodyWide]}>
@@ -307,6 +327,7 @@ const styles = StyleSheet.create({
   dangerBtn: { backgroundColor: '#3a1f24' },
   dangerBtnText: { color: '#ff8a8a', fontSize: 12.5, fontWeight: '600' },
   participants: { color: '#6b7280', fontSize: 12, marginTop: 6 },
+  notice: { color: '#ffd28a', fontSize: 13, marginTop: 6, fontWeight: '600' },
   roomBody: { flex: 1, minHeight: 0 },
   roomBodyWide: { flexDirection: 'row' },
   watchPanel: { flexShrink: 0 },

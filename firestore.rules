@@ -1,6 +1,9 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isAdmin() {
+      return request.auth != null && request.auth.uid in get(/databases/$(database)/documents/config/admins).data.uids;
+    }
     match /users/{uid}/history/{entryId} {
       function isOwner() {
         return request.auth != null && request.auth.uid == uid && request.auth.token.email_verified == true;
@@ -33,6 +36,19 @@ service cloud.firestore {
         && key.size() <= 100;
       allow delete: if request.auth != null && (resource == null || resource.data.uid == request.auth.uid);
       allow update: if false;
+    }
+    match /config/admins {
+      allow get: if true;
+      allow list, create, update, delete: if false;
+    }
+    match /bans/{uid} {
+      allow get: if true;
+      allow list, delete: if isAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['name', 'at'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() <= 48
+        && request.resource.data.at is int;
     }
   }
 }

@@ -1,7 +1,8 @@
 const { app, BrowserWindow, WebContentsView, ipcMain, session, webFrameMain, shell, safeStorage } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const { webUrl, playerId, clampBounds, mediaState, accountLoginUrl } = require('./policy.cjs');
+const { webUrl, playerId, clampBounds, mediaState } = require('./policy.cjs');
+const { createGoogleLoopback } = require('./google.cjs');
 const { startUiServer } = require('./ui-server.cjs');
 const { createDesktopHistory } = require('./history.cjs');
 const { createDesktopAccount } = require('./account.cjs');
@@ -13,6 +14,7 @@ if (uiUrl && (uiUrl.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes
 let uiServer;
 app.setName('Смотрим вместе');
 app.setPath('userData', path.join(app.getPath('appData'), 'WatchPartyDesktop'));
+const googleSignIn = createGoogleLoopback({ openExternal: url => shell.openExternal(url) });
 const historyStore = createDesktopHistory(app.getPath('userData'));
 const accountStore = createDesktopAccount(app.getPath('userData'), safeStorage);
 const languageStore = createDesktopLanguage(app.getPath('userData'));
@@ -136,6 +138,13 @@ ipcMain.handle('watch-party:account-clear', event => {
   return accountStore.clear();
 });
 
+ipcMain.handle('watch-party:google-sign-in', async event => {
+  if (!trusted(event)) throw new Error('Untrusted sign-in request');
+  const token = await googleSignIn();
+  if (token && window && !window.isDestroyed()) { if (window.isMinimized()) window.restore(); window.focus(); }
+  return token;
+});
+
 ipcMain.handle('watch-party:language-read', event => {
   if (!trusted(event)) throw new Error('Untrusted language request');
   return languageStore.read();
@@ -229,7 +238,7 @@ app.whenReady().then(async () => {
     title: 'Смотрим вместе — кинотеатр', backgroundColor: '#0f1115', autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
-  window.webContents.setWindowOpenHandler(({ url }) => { const login = accountLoginUrl(url); if (login) void shell.openExternal(login); return { action: 'deny' }; });
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event, target) => { if (new URL(target).origin !== uiUrl.origin) event.preventDefault(); });
   window.webContents.on('did-start-navigation', (_event, _url, inPlace, main) => { if (main && !inPlace) closePlayer(); });
   window.on('close', closePlayer);
