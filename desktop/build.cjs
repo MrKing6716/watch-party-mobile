@@ -9,6 +9,11 @@ const webDir = 'desktop-web';
 const exeName = 'WatchParty';
 const productName = 'Смотрим вместе';
 if (fs.existsSync(target)) throw new Error('Choose a new output directory: ' + target);
+const electronDir = path.join(root, 'node_modules/electron');
+if (!fs.existsSync(path.join(electronDir, 'dist/electron.exe'))) {
+  const install = spawnSync(process.execPath, [path.join(electronDir, 'install.js')], { cwd: root, stdio: 'inherit', windowsHide: true });
+  if (install.status !== 0 || !fs.existsSync(path.join(electronDir, 'dist/electron.exe'))) throw new Error('Electron was not downloaded. Check the internet connection and run the build again.');
+}
 const result = spawnSync(process.execPath, [path.join(root, 'node_modules/expo/bin/cli'), 'export', '--platform', 'web', '--output-dir', webDir, '--clear'], { cwd: root, stdio: 'inherit', windowsHide: true });
 if (result.status !== 0) process.exit(result.status || 1);
 fs.cpSync(path.join(root, 'node_modules/electron/dist'), target, { recursive: true, filter: source => path.basename(source) !== 'default_app.asar' });
