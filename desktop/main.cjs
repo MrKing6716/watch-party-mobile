@@ -1,8 +1,7 @@
-const { app, BrowserWindow, WebContentsView, ipcMain, session, webFrameMain, shell, safeStorage } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, session, webFrameMain, safeStorage } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { webUrl, playerId, clampBounds, mediaState } = require('./policy.cjs');
-const { createGoogleLoopback } = require('./google.cjs');
 const { startUiServer } = require('./ui-server.cjs');
 const { createDesktopHistory } = require('./history.cjs');
 const { createDesktopAccount } = require('./account.cjs');
@@ -14,7 +13,6 @@ if (uiUrl && (uiUrl.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes
 let uiServer;
 app.setName('Смотрим вместе');
 app.setPath('userData', path.join(app.getPath('appData'), 'WatchPartyDesktop'));
-const googleSignIn = createGoogleLoopback({ openExternal: url => shell.openExternal(url) });
 const historyStore = createDesktopHistory(app.getPath('userData'));
 const accountStore = createDesktopAccount(app.getPath('userData'), safeStorage);
 const languageStore = createDesktopLanguage(app.getPath('userData'));
@@ -136,13 +134,6 @@ ipcMain.handle('watch-party:account-write', (event, value) => {
 ipcMain.handle('watch-party:account-clear', event => {
   if (!trusted(event)) throw new Error('Untrusted account request');
   return accountStore.clear();
-});
-
-ipcMain.handle('watch-party:google-sign-in', async event => {
-  if (!trusted(event)) throw new Error('Untrusted sign-in request');
-  const token = await googleSignIn();
-  if (token && window && !window.isDestroyed()) { if (window.isMinimized()) window.restore(); window.focus(); }
-  return token;
 });
 
 ipcMain.handle('watch-party:language-read', event => {

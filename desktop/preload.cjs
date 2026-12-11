@@ -6,7 +6,6 @@ contextBridge.exposeInMainWorld('watchPartyDesktop', {
   accountRead: () => ipcRenderer.invoke('watch-party:account-read'),
   accountWrite: (value) => ipcRenderer.invoke('watch-party:account-write', value),
   accountClear: () => ipcRenderer.invoke('watch-party:account-clear'),
-  googleSignIn: () => ipcRenderer.invoke('watch-party:google-sign-in'),
   languageRead: () => ipcRenderer.invoke('watch-party:language-read'),
   languageWrite: (value) => ipcRenderer.invoke('watch-party:language-write', value),
   open: (options) => ipcRenderer.invoke('watch-party:open', options),

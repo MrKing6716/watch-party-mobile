@@ -6,7 +6,6 @@ import AccountScreen from './account/AccountScreen';
 import AuthScreen from './account/AuthScreen';
 import NicknameSetup from './account/NicknameSetup';
 import { account, onAccountChange } from './account/AccountApi';
-import { watchGoogleReplies } from './account/googleSignIn';
 import HistoryScreen from './history/HistoryScreen';
 import LobbyScreen from './screens/LobbyScreen';
 import RoomScreen from './screens/RoomScreen';
@@ -16,13 +15,12 @@ import { loadLang, t, useLang } from './i18n';
 const tabStyle = (selected) => ({ flex: 1, paddingVertical: 16, borderBottomWidth: 2, borderBottomColor: selected ? '#5b8cff' : 'transparent' });
 const tabText = (selected) => ({ color: selected ? '#b5c7ff' : '#9aa2b1', textAlign: 'center', fontSize: 15, fontWeight: '600' });
 
-export default function MainApp({ scheme }) {
+export default function MainApp() {
   useLang();
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState(undefined);
   const [page, setPage] = useState('cinema');
   const [active, setActive] = useState(null);
-  const [google, setGoogle] = useState(null);
 
   useEffect(() => { void loadLang().finally(() => setReady(true)); }, []);
 
@@ -40,13 +38,6 @@ export default function MainApp({ scheme }) {
     setPage(current => current === 'account' ? 'cinema' : current);
     void account.refreshProfile().catch(() => {});
   }, [uid]);
-
-  const finishGoogle = useCallback(async (token) => {
-    setGoogle({ busy: true });
-    try { await account.signInWithGoogle(token); setGoogle(null); setPage('cinema'); }
-    catch (problem) { setGoogle({ error: problem }); }
-  }, []);
-  useEffect(() => watchGoogleReplies(scheme, token => { void finishGoogle(token); }), [scheme, finishGoogle]);
 
   useEffect(() => {
     if (user === null && active) { active.relay.close(); setActive(null); }
@@ -69,7 +60,7 @@ export default function MainApp({ scheme }) {
     </View>;
     body = page === 'account'
       ? <AccountScreen onOpenHistory={() => setPage('history')} />
-      : <AuthScreen scheme={scheme} google={google} onGoogleState={setGoogle} onGoogleToken={finishGoogle} onEmail={() => { setGoogle(null); setPage('account'); }} />;
+      : <AuthScreen onEmail={() => setPage('account')} />;
   } else if (!user.nickname) {
     header = <View style={{ flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: 8, minHeight: 52, alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#262b36' }}><LanguageSwitcher /></View>;
     body = <NicknameSetup />;

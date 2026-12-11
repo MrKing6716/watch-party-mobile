@@ -22,9 +22,9 @@ if (fs.existsSync(path.join(target, 'electron_wer.dll'))) fs.renameSync(path.joi
 const appRoot = path.join(target, 'resources/app');
 fs.mkdirSync(path.join(appRoot, 'desktop'), { recursive: true });
 fs.mkdirSync(path.join(appRoot, 'src/video'), { recursive: true });
-for (const file of ['main.cjs', 'preload.cjs', 'policy.cjs', 'ui-server.cjs', 'history.cjs', 'account.cjs', 'language.cjs', 'google.cjs']) fs.copyFileSync(path.join(__dirname, file), path.join(appRoot, 'desktop', file));
+for (const file of ['main.cjs', 'preload.cjs', 'policy.cjs', 'ui-server.cjs', 'history.cjs', 'account.cjs', 'language.cjs']) fs.copyFileSync(path.join(__dirname, file), path.join(appRoot, 'desktop', file));
 fs.copyFileSync(path.join(root, 'src/video/playerFocusScript.js'), path.join(appRoot, 'src/video/playerFocusScript.js'));
 fs.cpSync(path.join(root, webDir), path.join(appRoot, 'ui'), { recursive: true });
 fs.writeFileSync(path.join(appRoot, 'package.json'), JSON.stringify({ name: 'watch-party-desktop', productName, version, main: 'desktop/main.cjs', private: true }, null, 2));
-fs.writeFileSync(path.join(target, 'Прочитай.txt'), productName + ' ' + version + ' — Windows x64\r\n\r\nЗапустите ' + exeName + '.exe. Node.js и установка зависимостей не нужны.\r\nПри первом запуске войдите через Google или по почте и выберите ник: без аккаунта смотреть нельзя.\r\nДля переноса скопируйте всю папку или распакуйте весь ZIP.\r\nДля комнат, чата и видео нужен интернет. Кнопка «Пригласить» копирует ссылку для друзей.\r\nСайт: https://smotrim-vmeste-b0b2c.web.app\r\nСторонние сайты могут требовать вход или не разрешать воспроизведение; обход ограничений не выполняется.\r\n');
+fs.writeFileSync(path.join(target, 'Прочитай.txt'), productName + ' ' + version + ' — Windows x64\r\n\r\nЗапустите ' + exeName + '.exe. Node.js и установка зависимостей не нужны.\r\nПри первом запуске зарегистрируйтесь по почте и выберите ник: без аккаунта смотреть нельзя.\r\nДля переноса скопируйте всю папку или распакуйте весь ZIP.\r\nДля комнат, чата и видео нужен интернет. Кнопка «Пригласить» копирует ссылку для друзей.\r\nСайт: https://smotrim-vmeste-b0b2c.web.app\r\nСторонние сайты могут требовать вход или не разрешать воспроизведение; обход ограничений не выполняется.\r\n');
 console.log('Windows build: ' + target);

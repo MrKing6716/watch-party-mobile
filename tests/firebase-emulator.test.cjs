@@ -152,19 +152,6 @@ test('nicknames are unique across accounts and protected by the rules', { skip }
   assert.equal((await fetch(nickUrl(nick))).status, 404);
 });
 
-test('Google sign-in through the Auth emulator: new account, nickname, then the same account again', { skip }, async () => {
-  const tag = Math.random().toString(36).slice(2, 7);
-  const googleToken = JSON.stringify({ sub: 'google-' + tag, email: 'g-' + tag + '@gmail.com', email_verified: true, name: 'Real Person' });
-  const first = make();
-  const result = await first.signInWithGoogle(googleToken);
-  assert.equal(result.status, 'signed-in');
-  assert.equal(result.account.nickname, '');
-  assert.equal(await first.setNickname('Gugl ' + tag), 'Gugl ' + tag);
-  assert.ok((await first.getIdToken()).length > 20);
-  const again = make();
-  assert.equal((await again.signInWithGoogle(googleToken)).account.nickname, 'Gugl ' + tag);
-});
-
 test('rules: only the configured admin can ban, nobody can make themselves admin, bans are readable for the room server', { skip }, async () => {
   const tag = Math.random().toString(36).slice(2, 7), password = 'kino-2026!';
   const docs = endpoints.firestore + '/projects/' + projectId + '/databases/(default)/documents';
